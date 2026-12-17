@@ -2,9 +2,10 @@
   "use strict";
 
   var BANKS = window.BANKS || [];
-  var PER_ROUND = 10;
+  var PER_ROUND = 20;
   var PER_Q = 12000;
   var BEST_KEY = "ms-quiz-best-v1";
+  var SEEN_KEY = "ms-quiz-seen-v1";
   var AR = "٠١٢٣٤٥٦٧٨٩";
 
   var $ = function (s) { return document.querySelector(s); };
@@ -37,17 +38,53 @@
           var opts = it.opts.map(function (o) { return { t: o[1], ok: o[0] === it.ans }; });
           if (!opts.some(function (o) { return o.ok; })) return;
           seen[norm] = 1;
-          out.push({ q: q, opts: opts, x: it.x || "", bank: b.tab, key: b.key, tf: false });
+          out.push({ id: b.key + ":" + it.id, q: q, opts: opts, x: it.x || "", bank: b.tab, key: b.key, tf: false });
         } else if (it.part === "tf" && (it.ans === "True" || it.ans === "False")) {
           seen[norm] = 1;
           out.push({
-            q: q, x: it.x || "", bank: b.tab, key: b.key, tf: true,
+            id: b.key + ":" + it.id, q: q, x: it.x || "", bank: b.tab, key: b.key, tf: true,
             opts: [{ t: "صح", ok: it.ans === "True" }, { t: "خطأ", ok: it.ans === "False" }]
           });
         }
       });
     });
     POOLS[key] = out;
+    return out;
+  }
+
+  /* ---------------- seen questions (no repeats until the pool runs out) ---------------- */
+  function allSeen() {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveSeen(o) {
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(o)); } catch (e) {}
+  }
+  function drawRound(bankKey) {
+    var pool = poolFor(bankKey);
+    var store = allSeen();
+    var seen = store[bankKey] || [];
+    var seenSet = {};
+    seen.forEach(function (id) { seenSet[id] = 1; });
+    var order = {};
+    seen.forEach(function (id, i) { order[id] = i; });
+
+    var fresh = shuffle(pool.filter(function (q) { return !seenSet[q.id]; }));
+    var take = Math.min(PER_ROUND, pool.length);
+    var out;
+    if (fresh.length >= take) {
+      out = fresh.slice(0, take);
+    } else {
+      out = fresh.slice();
+      var old = pool.filter(function (q) { return seenSet[q.id]; });
+      old.sort(function (a, b) { return (order[a.id] || 0) - (order[b.id] || 0); });
+      out = out.concat(old.slice(0, take - out.length));
+    }
+
+    var ids = out.map(function (q) { return q.id; });
+    var merged = seen.concat(ids.filter(function (id) { return seen.indexOf(id) === -1; }));
+    if (merged.length >= pool.length) merged = ids.slice();
+    store[bankKey] = merged;
+    saveSeen(store);
     return out;
   }
 
@@ -127,9 +164,7 @@
 
   /* ---------------- round ---------------- */
   function startRound() {
-    var pool = poolFor(S.bank).slice();
-    shuffle(pool);
-    S.qs = pool.slice(0, Math.min(PER_ROUND, pool.length));
+    S.qs = drawRound(S.bank);
     S.i = 0; S.score = 0; S.streak = 0; S.maxStreak = 0; S.correct = 0; S.wrong = []; S.locked = true;
     $("#scoreV").textContent = "0";
     setStreak(0);
